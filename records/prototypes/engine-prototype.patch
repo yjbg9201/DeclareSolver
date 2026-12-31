@@ -1,0 +1,123 @@
+diff --git a/source/engine/yaneuraou-engine/yaneuraou-search.cpp b/source/engine/yaneuraou-engine/yaneuraou-search.cpp
+index 313376f..19c680f 100644
+--- a/source/engine/yaneuraou-engine/yaneuraou-search.cpp
++++ b/source/engine/yaneuraou-engine/yaneuraou-search.cpp
+@@ -253,6 +253,9 @@ void SearchOptions::add_options(OptionsMap& options) {
+ 			https://yaneuraou.yaneu.com/2021/01/13/incorrectly-implemented-the-256-moves-rule/
+ 
+ 	*/
++    options.add("PreferDeclaration", Option(false, [&](const Option& o) { preferDeclaration = bool(i64(o)); return std::nullopt; }));
++    options.add("DeclarationMate", Option(1000, -30000, 30000, [&](const Option& o) { declarationMate = int(o); return std::nullopt; }));
++    options.add("DeclarationBonus", Option(100, 0, 10000, [&](const Option& o) { declarationBonus = int(o); return std::nullopt; }));
+     options.add("MaxMovesToDraw", Option(0, 0, 100000, [&](const Option& o) {
+                     // これ0の時、何らか設定しておかないと探索部でこの手数を超えた時に
+                     // 引き分け扱いにしてしまうので、無限大みたいな定数の設定が必要。
+@@ -601,6 +604,7 @@ void Search::Worker::pre_start_searching() {
+ 
+     // 詰み探索向けの枝刈り緩和は各探索の開始時に解除する。
+     seekMate = false;
++    preferColor = searchOptions.preferDeclaration ? rootPos.side_to_move() : COLOR_NB;
+ 
+     // 各WorkerのPosition::set_ekr()を呼び出して入玉ルールを反映させる必要がある。
+     auto& search_options = searchOptions;
+@@ -2710,7 +2714,7 @@ SYSV_ABI Value Search::Worker::search(
+         && !excludedMove
+     )
+     {
+-        if (!ss->inCheck)
++        if (!ss->inCheck && pos.side_to_move() != preferColor)
+         {
+             move = Mate::mate_1ply(pos);
+ 
+@@ -4221,7 +4225,7 @@ moves_loop:  // When in check, search starts here
+ 	// 🤔 (将棋では)合法手がない == 詰まされている なので、rootの局面からの手数で詰まされたという評価値を返す。
+     //     ただし、singular extension中のときは、ttMoveの指し手が除外されているので単にalphaを返すべき。
+     if (!moveCount)
+-        bestValue = excludedMove ? alpha : mated_in(ss->ply);
++        bestValue = excludedMove ? alpha : mated_value(ss->ply, us);
+ #endif
+ 
+ 	// If there is a move that produces search value greater than alpha,
+@@ -4729,7 +4733,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+                 //    play_time = b6000 ,  538 - 23 - 439(55.07% R35.33) [2016/08/19]
+ 
+                 // 1手詰めなのでこの次のnodeで(指し手がなくなって)詰むという解釈
+-                move = Mate::mate_1ply(pos);
++                move = us == preferColor ? Move::none() : Mate::mate_1ply(pos);
+                 if (move != Move::none())
+                 {
+                     bestValue = mate_in(ss->ply + 1);
+@@ -5044,7 +5048,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+ 		// 💡 合法手は存在しないはずだから指し手生成してもすぐに終わるだろうから
+         //     このassertはそんなに遅くはない。
+         ASSERT_LV5(!MoveList<LEGAL_ALL>(pos).size());
+-		return mated_in(ss->ply);  // Plies to mate from the root
++		return mated_value(ss->ply, us);  // Plies to mate from the root
+                                    // rootから詰みまでの手数。
+     }
+ #endif
+@@ -5111,7 +5115,29 @@ TimePoint Search::Worker::elapsed() const {
+ // Evaluate the current position of the game tree, from the point of view of
+ // the side to move.
+ // 手番側から見た、現在の探索木上の局面を評価する。
++// [試作] 宣言までの不足。敵陣の枚数・玉の段数の不足1つを3、点数の不足1点を1と数える
++static int declaration_cost(const Position& pos, Color c) {
++    const Bitboard camp = enemy_field(c);
++    const int  king   = std::max(0, int(relative_rank(c, rank_of(pos.square<KING>(c)))) - int(RANK_3));
++    const int  pieces = int((pos.pieces(c) & camp).popcount()) - (king == 0);
++    const int  big    = int((pos.pieces(c, BISHOP_HORSE, ROOK_DRAGON) & camp).popcount());
++    const Hand h      = pos.hand_of(c);
++    const int  points = pieces + big * 4 + hand_count(h, PAWN) + hand_count(h, LANCE) + hand_count(h, KNIGHT) + hand_count(h, SILVER)
++                     + hand_count(h, GOLD) + (hand_count(h, BISHOP) + hand_count(h, ROOK)) * 5;
++    return 3 * (std::max(0, 10 - pieces) + king) + std::max(0, (c == BLACK ? 28 : 27) - points);
++}
++
+ Value Search::Worker::evaluate(const Position& pos) {
++    Value v = evaluate_original(pos);
++    if (preferColor != COLOR_NB)
++    {
++        const int bonus = -searchOptions.declarationBonus * declaration_cost(pos, preferColor) / 3;
++        v = std::clamp(v + (pos.side_to_move() == preferColor ? bonus : -bonus), VALUE_MIN_EVAL + 1, VALUE_MAX_EVAL - 1);
++    }
++    return v;
++}
++
++Value Search::Worker::evaluate_original(const Position& pos) {
+ 
+ #if STOCKFISH
+     return Eval::evaluate(network[numaAccessToken], pos, accumulatorStack, refreshTable);
+diff --git a/source/search.h b/source/search.h
+index e2c4f45..3dfa255 100644
+--- a/source/search.h
++++ b/source/search.h
+@@ -107,6 +107,10 @@ struct SearchOptions
+     // 入玉ルール設定
+     // 📝 options["EnteringKingRule"]の値。
+     EnteringKingRule enteringKingRule;
++    // [試作] 詰みより宣言を選ぶ
++    bool preferDeclaration = false;
++    int  declarationMate   = 1000;  // こちらの詰み勝ちに付ける点数
++    int  declarationBonus  = 100;   // 宣言までの不足1つあたりの減点
+ 
+     // 📌 ここ以降は、SearchManagerで用いるメンバ変数 📌
+ 
+@@ -875,6 +879,7 @@ class Worker {
+ 
+ 	// 評価関数
+     Value evaluate(const Position& /*pos*/);
++    Value evaluate_original(const Position& /*pos*/);
+ 
+ #if STOCKFISH
+     LimitsType limits;
+@@ -908,6 +913,11 @@ class Worker {
+     Depth rootDepth;
+     // 詰みを探すために一部の枝刈りを緩めるモード。
+     bool seekMate = false;
++    // [試作] 宣言を優先する側。使わないときはCOLOR_NB
++    Color preferColor = COLOR_NB;
++    Value mated_value(int ply, Color loser) const {
++        return ~loser == preferColor && preferColor != COLOR_NB ? Value(-searchOptions.declarationMate) : mated_in(ply);
++    }
+ 
+     // 現在のMultiPV候補について、前回の反復深化で得たPV。
+     // 次の反復深化でこのPV lineを辿っている間は、IIRとquiet shallow pruningを抑制する。

@@ -1,0 +1,35 @@
+--- やねうら王の側(検査: prefer_declaration_smoke.py)
+本探索の1手詰めを省かない → 気づいた: AssertionError: mates must not be scored as wins: [11, 9] 1+P+P2k1B1/1+PPP1+n3/+pGKNPP+B2/1PS+R2+p2/3+l5/9/3+p
+本探索の詰みを勝ちにする → 気づいた: AssertionError: expected a declaration: ('mate', 1) 2+R1B2KG/pGL1+L4/1S+Np1+P1p1/Gp1n5/1kp2p3/n4+r2P/1PP3s1S/2
+本探索の手数上限の詰み → 気づいた: AssertionError: wrong score at the move limit: ('mate', 1) 2+R1B2KG/pGL1+L4/1S+Np1+P1p1/Gp1n5/1kp2p3/n4+r2P/1P
+置換表を消さない → 気づいた: AssertionError: stale scores after turning the option off: ('mate', 3) 2+R1B2KG/pGL1+L4/1S+Np1+P1p1/Gp1n5/1kp2
+詰まされる側を軽くする → 気づいた: AssertionError: expected a declaration: ('mate', 1) 2+R1B2KG/pGL1+L4/1S+Np1+P1p1/Gp1n5/1kp2p3/n4+r2P/1PP3s1S/2
+減点しない → 気づいた: AssertionError: mates must not be scored as wins: [11] 1+P+P2k1B1/1+PPP1+n3/+pGKNPP+B2/1PS+R2+p2/3+l5/9/3+p1+l
+静止探索の1手詰めを省かない → 気づいた: AssertionError: mates must not be scored as wins: [5, 5] 1+P+P2k1B1/1+PPP1+n3/+pGKNPP+B2/1PS+R2+p2/3+l5/9/3+p1
+静止探索の詰みを勝ちにする → 気づいた: AssertionError: mates must not be scored as wins: [3, 3, 3, 3, 3] 1+P+P2k1B1/1+PPP1+n3/+pGKNPP+B2/1PS+R2+p2/3+
+静止探索の手数上限の詰み → 気づいた: AssertionError: mates at the move limit must not be wins: +P2+P+S2p1/1p2+L1p2/7Gn/5+S3/pL2b2N1/s1n+rr4/n1pkpp1
+点数制以外でも働く → 気づいた: AssertionError: NoEnteringKing must not be affected: 2+R1B2KG/pGL1+L4/1S+Np1+P1p1/Gp1n5/1kp2p3/n4+r2P/1PP3s1S/
+減点の符号が逆 → 気づいた: AssertionError: the shortage must be subtracted: startpos
+--- 対局用エンジンの側(検査: user seek と test_engine.py)
+同じ局面に戻る手を指す → 気づいた 判断の検査=○ USIの検査=○
+読み直しの手が違っても採用 → 気づいた 判断の検査=○ USIの検査=－
+読み直さずに指す → 気づいた 判断の検査=○ USIの検査=○
+負けを読んだ手を採用 → 気づいた 判断の検査=○ USIの検査=○
+許可を無視 → 気づいた 判断の検査=○ USIの検査=○
+勝勢の記憶を消さない → 気づいた 判断の検査=○ USIの検査=○
+設定の有無を確かめない → 気づいた 判断の検査=－ USIの検査=○
+余裕の時間を引かない → 気づいた 判断の検査=－ USIの検査=○
+手数の上限を見ない → 気づいた 判断の検査=－ USIの検査=○
+検討でも狙う → ★見逃し 判断の検査=－ USIの検査=－
+玉が外に出たらやめる → 気づいた 判断の検査=－ USIの検査=○
+対局が変わっても忘れない → 気づいた 判断の検査=－ USIの検査=○
+2番目の候補手の評価値を読む → 気づいた 判断の検査=－ USIの検査=○
+info stringを読む → 気づいた 判断の検査=－ USIの検査=○
+方針Aでも使う → 気づいた 判断の検査=－ USIの検査=○
+時間がなくても狙う → 気づいた 判断の検査=－ USIの検査=○
+探索の配分が多い → 気づいた 判断の検査=－ USIの検査=○
+PreferDeclarationを渡さない → 気づいた 判断の検査=－ USIの検査=○
+停止の後も続ける → ★見逃し 判断の検査=－ USIの検査=－
+--- 見逃した2つは、検査に場面を加えてやり直した
+検討でも狙う → 気づいた 判断の検査=－ USIの検査=○
+停止の後も続ける → 気づいた 判断の検査=－ USIの検査=○

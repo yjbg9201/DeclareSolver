@@ -1,0 +1,40 @@
+  入れた誤り : 検出できる局面数 d=0 / d=2 / d=4 (例)
+  pieces9 : 13 (F022) / 4 (F024) / 3 (F024)  必要枚数を9枚にする(玉を枚数に数える誤りと同じ)
+  pieces11 : 2 (H01) / 23 (F021) / 25 (F022)  必要枚数を11枚にする
+  king_point : 19 (F018) / 15 (H03) / 14 (H03)  玉を1点と数える
+  sente27 : 14 (F018) / 10 (H03) / 7 (H03)  先手も27点で宣言できることにする
+  gote28 : 1 (H27) / 6 (F020) / 9 (F020)  後手にも28点を求める
+  ignore_check : 10 (F001) / 16 (F003) / 7 (H09)  王手されていても宣言できることにする
+  ignore_king_place : 25 (F010) / 20 (F010) / 2 (F034)  玉が敵陣の外でも宣言できることにする
+  outside_points : 18 (F018) / 6 (H09) / 5 (H09)  敵陣の外の駒も点数に数える
+  outside_pieces : 8 (F022) / 3 (F024) / 2 (F024)  敵陣の外の駒も枚数に数える
+  no_hand_points : 2 (H01) / 37 (F001) / 59 (F001)  持ち駒を点数に数えない
+  promoted_big1 : 4 (H01) / 34 (F020) / 36 (F004)  竜と馬を1点と数える
+  declare_early : 0 / 23 (F003) / 9 (F024)  宣言側の手の直後に条件を満たせば、相手の応手を待たずに証明とする
+  strict_mate_proven : 0 / 15 (F011) / 13 (F024)  厳格モードで詰みを証明とする
+  normal_mate_disproven : 0 / 15 (F011) / 12 (F034)  通常モードで詰みを反証とする
+  stalemate_disproven : 0 / 2 (H32) / 2 (H32)  通常モードで、王手でない合法手なしを反証とする
+  no_opponent_declaration : 0 / 2 (H40) / 6 (H21)  相手側の宣言を見落とす
+  or_skips_nonpromotion : 0 / 4 (H16) / 0  宣言側の不成を省く(MoveList<LEGAL>)
+  and_skips_nonpromotion : 0 / 0 / 4 (H36)  相手側の不成を省く(MoveList<LEGAL>)
+  or_allows_drop_mate : 0 / 2 (H17) / 2 (H17)  宣言側の打ち歩詰めを許す
+  and_allows_drop_mate : 0 / 4 (H19) / 4 (H19)  相手側の打ち歩詰めを許す
+  king_stays_in_camp : 0 / 0 / 11 (F010)  宣言側の玉が敵陣の外に出る手を省く
+  and_skips_drops : 0 / 11 (F041) / 6 (H03)  相手側の駒を打つ手を省く
+  moves_before_declaration : 2 (H39) / 4 (H39) / 4 (H39)  合法手がないことを、宣言条件より先に判定する
+  filter_opponent : 0 / 1 (F038) / 0  camp_to_plusで、相手側の手も絞り込む
+  plus_no_evasions : 0 / 2 (F001) / 9 (F001)  camp_to_plusで、王手への応手を忘れる
+  plus_no_captures : 0 / 6 (F018) / 5 (F018)  camp_to_plusで、駒取りを忘れる
+  plus_no_king_moves : 0 / 0 / 8 (F010)  camp_to_plusで、玉の移動を忘れる
+  camp_no_drops : 0 / 11 (F022) / 9 (F011)  camp_toで、打つ手を忘れる
+  bound_in_normal : 0 / 8 (F011) / 5 (F037)  下限による枝刈りを、通常モードでも使う
+  bound_too_high : 0 / 0 / 7 (F010)  下限が2以上のとき、1大きく見積もる
+  bound_five_points : 0 / 5 (F046) / 0  下限の計算で、点数は1手で5点までしか増えないとする
+PASS 誤りの検出 : 31 / 31 種類
+PASS 誤りなしの変異は参照実装と一致する : 検査 1938 件, 不一致 0 件
+OK mutants (31144 ms)
+=== すべて合格
+
+real	0m31.153s
+user	1m59.074s
+sys	0m0.003s

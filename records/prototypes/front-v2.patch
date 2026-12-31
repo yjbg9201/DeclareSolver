@@ -1,0 +1,256 @@
+diff --git a/source/engine/user-engine/nyugyoku/declaration_engine.cpp b/source/engine/user-engine/nyugyoku/declaration_engine.cpp
+index 51a705a..9ce90ed 100644
+--- a/source/engine/user-engine/nyugyoku/declaration_engine.cpp
++++ b/source/engine/user-engine/nyugyoku/declaration_engine.cpp
+@@ -5,6 +5,7 @@
+ #include "declaration_engine.h"
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <atomic>
+ #include <sstream>
+ #include <string>
+@@ -85,6 +86,7 @@ class DeclarationEngine final: public Engine {
+     ~DeclarationEngine() override {
+         threads.shutdown();
+         normal.quit();
++        seeker.quit();
+     }
+ 
+     std::string get_engine_name() const override { return "NyugyokuSolver"; }
+@@ -131,6 +133,9 @@ class DeclarationEngine final: public Engine {
+         recorder.new_game();
+         player->new_game();
+         normal.new_game();
++        seeker.new_game();
++        bestCost = 1000, bestPly = 0, lastPly = 100000;
++        seeking = false;
+     }
+ 
+     void go(Search::LimitsType& l) override {
+@@ -176,6 +181,11 @@ class DeclarationEngine final: public Engine {
+     u64         solver_budget(Color us) const;
+     std::string go_command(Color us, i64 used) const;
+     std::string ask_normal_engine(Position& root, TimePoint start, std::string& source);
++    std::string seek_declaration(Position& root, const History& history, TimePoint start, std::string& source);
++    UsiEngine   seeker;
++    int         bestCost = 1000, bestPly = 0, lastPly = 100000;
++    bool        seeking = false;  // 直前の手番で宣言を狙っていた。玉が一時的に敵陣の外に出ても、続ける
++    std::string scores;
+     void        report(const Position& root, const Decision& d, u64 milliseconds) const;
+ 
+     Generic::ThreadPool                threads;
+@@ -271,6 +281,41 @@ std::string DeclarationEngine::go_command(Color us, i64 used) const {
+     return s;
+ }
+ 
++// ============================================================
++//  [試作] 方針Bで、詰みより宣言を選ぶ。環境変数で切り替える
++//   SEEK        : inside  = 改造した通常エンジン(SEEK_ENGINE)に、詰みの価値を下げて考えさせる
++//                 outside = 無改造の通常エンジンに、宣言に近づく手だけを考えさせる(searchmoves)
++//   SEEK_SAFE   : 評価値がこれ以上(または詰みがある)なら、宣言を狙う
++//   SEEK_LIMIT  : 不足がこの手数の間1度も減らなければ、あきらめて通常エンジンの手(詰みを含む)を指す。0なら無制限
++// ============================================================
++std::string env(const char* key, const char* def) { const char* v = std::getenv(key); return v ? v : def; }
++
++int declaration_cost(const Position& pos, Color c) {
++    const Shortage s = rule27.shortage(pos, c);
++    return 3 * (s.pieces + s.king) + s.points;
++}
++
++struct Answer {
++    std::string move;
++    int  score = 0;
++    bool mate  = false;
++    bool winning(int safe) const { return mate ? score > 0 : score >= safe; }
++};
++
++Answer think_scored(UsiEngine& e, const std::string& position, const std::string& go, const std::atomic<bool>& stop) {
++    Answer a;
++    a.move = e.think(position, go, stop, [&](const std::string& line) {
++        const auto at = line.find(" score ");
++        if (at == std::string::npos || line.find(" pv ") == std::string::npos)
++            return;
++        std::istringstream is(line.substr(at + 7));
++        std::string        kind;
++        is >> kind >> a.score;
++        a.mate = kind == "mate";
++    });
++    return a;
++}
++
+ // 考えずに返す手。先読みがはずれたときと、通常エンジンが使えないときに使う。
+ std::string any_legal_move(const Position& pos) {
+     const MoveList<LEGAL_ALL> moves(pos);
+@@ -300,6 +345,102 @@ std::string DeclarationEngine::ask_normal_engine(Position& root, TimePoint start
+     return any_legal_move(root);
+ }
+ 
++std::string DeclarationEngine::seek_declaration(Position& root, const History& history, TimePoint start, std::string& source) {
++    static const std::string kind = env("SEEK", "");
++    static const int         safe = std::atoi(env("SEEK_SAFE", "1500").c_str()), patience = std::atoi(env("SEEK_LIMIT", "0").c_str());
++    const std::string        go   = go_command(root.side_to_move(), i64(now() - start));
++    const Color              us   = root.side_to_move();
++    const int                cost = declaration_cost(root, us);
++
++    // 第2版の安全策
++    static const int keep       = std::atoi(env("SEEK_KEEP", env("SEEK_SAFE", "1500").c_str()).c_str());  // 選んだ手の評価値の下限
++    static const int king_limit = std::atoi(env("SEEK_KING", "-1").c_str());  // 相手の玉が、敵陣(こちらの陣)までこの段数以内なら、狙わない
++    static const int lead       = std::atoi(env("SEEK_LEAD", "-100").c_str()); // 宣言までの手数で、相手よりこれだけ先行していなければ、狙わない
++    const Shortage   mine = rule27.shortage(root, us), theirs = rule27.shortage(root, ~us);
++    const Answer usual = think_scored(normal, command, go, threads.stop);
++    scores = std::to_string(usual.score) + (usual.mate ? "#" : "");
++    seeking = false;
++    if (theirs.king <= king_limit || theirs.min_moves() - mine.min_moves() < lead)
++        return usual.move;
++    // 不足が減らないまま手数が過ぎたら、あきらめる
++    if (int(root.game_ply()) < lastPly || cost < bestCost)
++        bestCost = cost, bestPly = root.game_ply();
++    lastPly = root.game_ply();
++    if (patience != 0 && root.game_ply() - bestPly > patience)
++    {
++        source = "gave_up";
++        return usual.move;
++    }
++    if (!usual.winning(safe))
++        return usual.move;
++
++    if (kind == "inside")
++    {
++        if (!seeker.alive())
++        {
++            std::string error;
++            std::vector<std::pair<std::string, std::string>> list = {{"Threads", "1"}, {"USI_Hash", std::to_string(i64(options["USI_Hash"]))}};
++            for (const auto& item : split_options(options["NormalEngineOptions"]))
++                list.push_back(item);
++            list.emplace_back("PreferDeclaration", "true");
++            list.emplace_back("DeclarationMate", env("SEEK_MATE", "1000"));
++            list.emplace_back("DeclarationBonus", env("SEEK_BONUS", "100"));
++            if (!seeker.launch(env("SEEK_ENGINE", ""), list, error))
++                info("Error! : " + error);
++        }
++        const Answer wish = think_scored(seeker, command, go, threads.stop);
++        if (!wish.move.empty() && wish.move != "resign" && !(wish.mate && wish.score < 0))
++        {
++            if (wish.move == usual.move || (wish.mate && wish.score > 0))
++            {
++                source = "seek"; seeking = true;
++                return wish.move;
++            }
++            // 改造した側の点数には補正が入っているので、その手が安全かを、無改造のエンジンで確かめる
++            const Answer check = think_scored(normal, command, go + " searchmoves " + wish.move, threads.stop);
++            scores += "/" + std::to_string(check.score) + (check.mate ? "#" : "");
++            const Move m = USIEngine::to_move(root, wish.move);
++            root.do_move(m);
++            const bool again = history.count(root.sfen(-1)) != 0;
++            root.undo_move(m);
++            if (check.winning(keep) && !again)
++            {
++                source = "seek"; seeking = true;
++                return wish.move;
++            }
++        }
++        return usual.move;
++    }
++
++    // outside : 不足が減る手 → 相手を詰まさない手 の順に、その中の最善手を無改造のエンジンに選ばせる
++    std::string progress, alive;
++    for (Move m : MoveList<LEGAL_ALL>(root))
++    {
++        root.do_move(m);
++        const bool mates = MoveList<LEGAL_ALL>(root).size() == 0, again = history.count(root.sfen(-1)) != 0;
++        const int  next  = declaration_cost(root, us);
++        root.undo_move(m);
++        if (mates || again)
++            continue;
++        alive += " " + to_usi_string(m);
++        if (next < cost)
++            progress += " " + to_usi_string(m);
++    }
++    for (const std::string* moves : {&progress, &alive})
++        if (!moves->empty())
++        {
++            const Answer a = think_scored(normal, command, go + " searchmoves" + *moves, threads.stop);
++            scores += "/" + std::to_string(a.score) + (a.mate ? "#" : "");
++            if (!a.move.empty() && a.move != "resign" && a.winning(keep))
++            {
++                seeking = true;
++                source = moves == &progress ? "seek" : "seek_wait";
++                return a.move;
++            }
++        }
++    return usual.move;
++}
++
+ // 判断の内容を、infoで出力する。(将棋のGUIでの文字化けを避けるため、英数字だけを使う)
+ void DeclarationEngine::report(const Position& root, const Decision& d, u64 milliseconds) const {
+     if (d.source == Source::Declare)
+@@ -367,7 +508,9 @@ void DeclarationEngine::search() {
+     record.source   = name(record.decision.source);
+     report(*root, record.decision, u64(now() - start));
+     if (record.decision.source == Source::Engine)
+-        record.move = ask_normal_engine(*root, start, record.source);
++        record.move = (record.decision.entered || (seeking && std::getenv("SEEK_STAY"))) && record.policy == Policy::B && std::getenv("SEEK")
++                      ? seek_declaration(*root, history, start, record.source)
++                      : ask_normal_engine(*root, start, record.source);
+     else
+         record.move = record.decision.source == Source::Declare ? "win" : to_usi_string(record.decision.move);
+ 
+@@ -382,6 +525,8 @@ void DeclarationEngine::search() {
+         record.mate = MoveList<LEGAL_ALL>(*root).size() == 0;
+         root->undo_move(m);
+     }
++    record.scores = scores;
++    scores.clear();
+     // 対局ではない検討(無制限の探索)は、記録に含めない
+     if (!limits.infinite)
+         recorder.add(record);
+diff --git a/source/engine/user-engine/nyugyoku/game_record.cpp b/source/engine/user-engine/nyugyoku/game_record.cpp
+index 1e97aaf..e3725ac 100644
+--- a/source/engine/user-engine/nyugyoku/game_record.cpp
++++ b/source/engine/user-engine/nyugyoku/game_record.cpp
+@@ -155,6 +155,8 @@ void GameRecorder::add(const MoveRecord& r) {
+     if (d.source != Source::Engine)
+         j.number("proof_d", u64(d.d));
+     j.flag("mate", r.mate).number("budget_ms", r.budget).number("ms", r.milliseconds);
++    if (!r.scores.empty())
++        j.text("scores", r.scores);
+     if (d.conflict)
+         j.flag("conflict", true);
+     write(j.str());
+diff --git a/source/engine/user-engine/nyugyoku/game_record.h b/source/engine/user-engine/nyugyoku/game_record.h
+index 9b2f023..058c842 100644
+--- a/source/engine/user-engine/nyugyoku/game_record.h
++++ b/source/engine/user-engine/nyugyoku/game_record.h
+@@ -24,6 +24,7 @@ struct MoveRecord {
+     bool        mate         = false;  // 指した後の局面で、相手に合法手がない
+     u64         budget       = 0;      // ソルバに割り当てた時間(ミリ秒)。0なら無制限
+     u64         milliseconds = 0;      // goを受け取ってから指すまでの時間(ミリ秒)
++    std::string scores;
+ };
+ 
+ class GameRecorder {
+diff --git a/source/engine/user-engine/nyugyoku/player.cpp b/source/engine/user-engine/nyugyoku/player.cpp
+index a0a5815..cbcba4f 100644
+--- a/source/engine/user-engine/nyugyoku/player.cpp
++++ b/source/engine/user-engine/nyugyoku/player.cpp
+@@ -5,6 +5,7 @@
+ #include "player.h"
+ 
+ #include <algorithm>
++#include <cstdlib>
+ 
+ #include "../../../misc.h"
+ #include "../../../usi.h"
+@@ -133,8 +134,11 @@ Decision DeclarationPlayer::decide(Position& root, const History& history, u64 m
+     const u64 strict_ms = milliseconds == 0 ? 0 : std::max<u64>(1, milliseconds * u64(options.strict_percent) / 100);
+     const u64 normal_ms = milliseconds == 0 ? 0 : milliseconds > strict_ms ? milliseconds - strict_ms : 1;
+ 
++    static const bool seek = std::getenv("SEEK") != nullptr;
+     for (const Mode mode : {Mode::Strict, Mode::Normal})
+     {
++        if (seek && mode == Mode::Normal && options.policy == Policy::B)
++            break;
+         // 3. 厳格モード , 4. 通常モード。時間は別枠で割り当てる
+         ModeReport& report = mode == Mode::Strict ? r.strict : r.normal;
+         report             = search_mode(root, mode, d_limit, mode == Mode::Strict ? strict_ms : normal_ms, stop);
